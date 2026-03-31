@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Energy Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="nav-brand"><div class="bolt">⚡</div> EnergyIQ</div>
+    <div class="nav-right">
+        <span class="nav-time" id="clock">{{ time }}</span>
+        <form action="/logout" method="post" style="margin:0">
+            <button class="btn-logout" type="submit">Logout</button>
+        </form>
+    </div>
+</nav>
+
+<div class="main">
+
+    <!-- ENTER TODAY'S UNITS -->
+    <div class="predict-bar">
+        <label>Today's units</label>
+        <input type="number" id="todayUnits" placeholder="e.g. 12" min="0" step="0.1"/>
+        <select id="stateSelect">
+            {% for s in ['Telangana','Tamil Nadu','Karnataka','Maharashtra','Delhi','Gujarat'] %}
+            <option {% if s == state %}selected{% endif %}>{{ s }}</option>
+            {% endfor %}
+        </select>
+        <button class="btn-predict" onclick="saveUsage()">Save Today</button>
+    </div>
+    <div id="saveMsg" style="font-size:13px;color:#16a34a;margin:-8px 0 12px 0;min-height:18px;"></div>
+
+    <!-- METRIC CARDS -->
+    <div class="cards">
+        <div class="card c-blue">
+            <div class="card-label">This month</div>
+            <div class="card-value">{{ units }}</div>
+            <div class="card-sub">total units</div>
+        </div>
+        <div class="card c-green">
+            <div class="card-label">Bill</div>
+            <div class="card-value">₹{{ bill }}</div>
+            <div class="card-sub">estimated ({{ state }})</div>
+        </div>
+        <div class="card c-purple">
+            <div class="card-label">Forecast</div>
+            <div class="card-value">{{ ml_values[0] if ml_values else '--' }}</div>
+            <div class="card-sub">next month (units)</div>
+        </div>
+        <div class="card c-amber">
+            <div class="card-label">Peak day</div>
+            <div class="card-value">{{ peak_day }}</div>
+            <div class="card-sub">{{ peak_val }} units</div>
+        </div>
+        <div class="card c-red">
+            <div class="card-label">Daily avg</div>
+            <div class="card-value">{{ (units / monthly_data|length)|round(1) if monthly_data|length > 0 else '--' }}</div>
+            <div class="card-sub">units/day</div>
+        </div>
+    </div>
+
+    <!-- ALERTS -->
+    <div class="section">
+        <div class="section-header"><span class="dot"></span> Anomaly &amp; Alerts</div>
+        <div id="alertsContainer">
+            {% set u = units %}
+            {% if u > 300 %}
+            <div class="alert alert-danger">Very high consumption ({{ u }} units)! You are in the highest tariff slab.</div>
+            {% elif u > 200 %}
+            <div class="alert alert-warn">Above 200 units — entering a higher tariff slab. Try to reduce usage.</div>
+            {% elif u > 0 %}
+            <div class="alert alert-ok">Consumption looks healthy ({{ u }} units). Keep it up!</div>
+            {% else %}
+            <div class="alert alert-ok">No usage recorded yet this month. Start entering daily units above.</div>
+            {% endif %}
+            {% if ml_values and ml_values[0] > u * 1.15 %}
+            <div class="alert alert-warn">Forecast ({{ ml_values[0] }} units) is 15%+ above this month — check for unusual usage patterns.</div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- WEEKLY CHART — real DB data -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#16a34a;"></span> Weekly (last 7 days)</div>
+        <div class="chart-legend">
+            <span><span class="legend-sq" style="background:#16a34a;"></span> Units entered per day</span>
+        </div>
+        <div class="chart-wrap" style="height:200px;">
+            <canvas id="chartWeekly"></canvas>
+        </div>
+    </div>
+
+    <!-- MONTHLY CHART — real DB data -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#7c3aed;"></span> Monthly trend (this month)</div>
+        <div class="chart-legend">
+            <span><span class="legend-sq" style="background:#7c3aed;"></span> Daily units</span>
+            <span><span class="legend-sq" style="background:#d97706;"></span> 3-day moving avg</span>
+        </div>
+        <div class="chart-wrap" style="height:220px;">
+            <canvas id="chartMonthly"></canvas>
+        </div>
+    </div>
+
+    <!-- FORECAST CHART — ML output -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#d97706;"></span> ML forecast (next 2 months)</div>
+        <div class="chart-legend">
+            <span><span class="legend-sq" style="background:#d97706;"></span> Predicted units (linear regression)</span>
+        </div>
+        <div class="chart-wrap" style="height:160px;">
+            <canvas id="chartForecast"></canvas>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    // Data injected from Flask
+    const WEEKLY_LABELS  = {{ weekly_labels | tojson }};
+    const WEEKLY_DATA    = {{ weekly_data   | tojson }};
+    const MONTHLY_LABELS = {{ monthly_labels| tojson }};
+    const MONTHLY_DATA   = {{ monthly_data  | tojson }};
+    const ML_LABELS      = {{ ml_labels     | tojson }};
+    const ML_VALUES      = {{ ml_values     | tojson }};
+</script>
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

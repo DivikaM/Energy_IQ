@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>EnergyIQ Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="nav-brand"><div class="bolt">⚡</div> EnergyIQ</div>
+    <div class="nav-right">
+        <span class="nav-time" id="clock">{{ time }}</span>
+        <select id="stateSelect" onchange="changeState(this.value)">
+            {% for s in states %}
+            <option {% if s == state %}selected{% endif %} value="{{ s }}">{{ s }}</option>
+            {% endfor %}
+        </select>
+        <form action="/logout" method="post" style="margin:0">
+            <button class="btn-logout" type="submit">Logout</button>
+        </form>
+    </div>
+</nav>
+
+<div class="main">
+
+    <!-- ── DAILY ENTRY ───────────────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#2563eb;"></span> Enter Daily Usage</div>
+        <div class="entry-grid">
+            <div>
+                <label class="field-label">Date</label>
+                <input type="date" id="entryDate" value="{{ today }}" max="{{ today }}"
+                       onchange="loadEntry(this.value)"/>
+            </div>
+            <div>
+                <label class="field-label">Morning (AM) units</label>
+                <input type="number" id="amUnits" placeholder="e.g. 6.5" min="0" step="0.1"/>
+            </div>
+            <div>
+                <label class="field-label">Night (PM) units</label>
+                <input type="number" id="pmUnits" placeholder="e.g. 5.0" min="0" step="0.1"/>
+            </div>
+            <div>
+                <label class="field-label">Notes (optional)</label>
+                <input type="text" id="entryNotes" placeholder="AC on, holiday..."/>
+            </div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;">
+            <button class="btn-save" onclick="saveEntry()">Save Entry</button>
+            <button class="btn-outline"
+                    onclick="loadEntry(document.getElementById('entryDate').value)">
+                Load Existing
+            </button>
+        </div>
+        <div id="saveMsg" class="save-msg"></div>
+    </div>
+
+    <!-- ── METRIC CARDS ──────────────────────────────────────────────────────── -->
+    <div class="cards">
+        <div class="card c-blue">
+            <div class="card-label">This month</div>
+            <div class="card-value">{{ units }}</div>
+            <div class="card-sub">total units</div>
+        </div>
+        <div class="card c-green">
+            <div class="card-label">Estimated bill</div>
+            <div class="card-value">₹{{ bill }}</div>
+            <div class="card-sub">incl. ₹{{ fixed_charge }} fixed</div>
+        </div>
+        <div class="card c-purple">
+            <div class="card-label">ML Forecast</div>
+            <div class="card-value">
+                {% if ml_values %}{{ ml_values[0] }}{% else %}--{% endif %}
+            </div>
+            <div class="card-sub">next month units</div>
+        </div>
+        <div class="card c-amber">
+            <div class="card-label">Peak day</div>
+            <div class="card-value">{{ peak_val }}</div>
+            <div class="card-sub">{{ peak_day }}</div>
+        </div>
+        <div class="card c-red">
+            <div class="card-label">Daily avg</div>
+            <div class="card-value">{{ avg_day }}</div>
+            <div class="card-sub">units / day</div>
+        </div>
+    </div>
+
+    <!-- ── TARIFF + BILL BREAKDOWN ───────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#16a34a;"></span>
+            {{ state }} Tariff &amp; Bill Breakdown
+        </div>
+        <div class="tariff-note">{{ tariff_note }}</div>
+        {% if free_units > 0 %}
+        <div class="alert alert-ok" style="margin-bottom:10px;">
+            First {{ free_units }} units are FREE in {{ state }}.
+        </div>
+        {% endif %}
+        {% if breakdown %}
+        <table class="breakdown-table">
+            <thead>
+            <tr><th>Slab</th><th>Units</th><th>Rate (₹/unit)</th><th>Charge (₹)</th></tr>
+            </thead>
+            <tbody>
+            {% for row in breakdown %}
+            <tr>
+                <td>{{ row.label }}</td>
+                <td>{{ row.units }}</td>
+                <td>{{ '%.2f'|format(row.rate) }}</td>
+                <td>{{ '%.2f'|format(row.charge) }}</td>
+            </tr>
+            {% endfor %}
+            <tr class="total-row">
+                <td colspan="3">Fixed monthly charge</td>
+                <td>{{ '%.2f'|format(fixed_charge) }}</td>
+            </tr>
+            <tr class="total-row">
+                <td colspan="3"><strong>Total Bill</strong></td>
+                <td><strong>₹{{ bill }}</strong></td>
+            </tr>
+            </tbody>
+        </table>
+        {% else %}
+        <div class="alert alert-ok">No usage recorded yet. Start entering daily readings above.</div>
+        {% endif %}
+    </div>
+
+    <!-- ── ALERTS ────────────────────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header"><span class="dot"></span> Alerts</div>
+        {% if units > 300 %}
+        <div class="alert alert-danger">
+            Very high consumption ({{ units }} units)! You are in the highest tariff slab.
+        </div>
+        {% elif units > 200 %}
+        <div class="alert alert-warn">
+            Above 200 units — entering a higher tariff slab. Try to reduce usage.
+        </div>
+        {% elif units > 0 %}
+        <div class="alert alert-ok">
+            Consumption looks healthy ({{ units }} units this month). Keep it up!
+        </div>
+        {% else %}
+        <div class="alert alert-ok">
+            No usage recorded yet. Enter today's reading above.
+        </div>
+        {% endif %}
+        {% if avg_day > 10 %}
+        <div class="alert alert-warn" style="margin-top:8px;">
+            Daily average of {{ avg_day }} units is high — check heavy appliances.
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════════════
+         APPLIANCE TRACKER
+    ════════════════════════════════════════════════════════════════════════ -->
+
+    <!-- ── LOG APPLIANCE USAGE ───────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#0891b2;"></span> Log Appliance Usage
+        </div>
+        <div class="entry-grid">
+            <div>
+                <label class="field-label">Date</label>
+                <input type="date" id="applDate" value="{{ today }}" max="{{ today }}"
+                       onchange="loadApplianceLogs(this.value)"/>
+            </div>
+            <div style="grid-column: span 2;">
+                <label class="field-label">Appliance</label>
+                <select id="applSelect" onchange="calcPreview()">
+                    {% for a in appliances %}
+                    <option value="{{ a.id }}" data-watts="{{ a.watts }}">
+                        {{ a.icon }} {{ a.name }} ({{ a.watts }}W)
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="field-label">Hours used today</label>
+                <input type="number" id="applHours" placeholder="e.g. 4"
+                       min="0" step="0.5" oninput="calcPreview()"/>
+            </div>
+            <div>
+                <label class="field-label">Units (override, optional)</label>
+                <input type="number" id="applUnitsOverride" placeholder="auto-calculated"
+                       min="0" step="0.01" oninput="calcPreview()"/>
+            </div>
+        </div>
+        <div id="applPreview" class="tariff-note" style="margin-top:10px;display:none;"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+            <button class="btn-save" onclick="saveApplianceLog()">Save Log</button>
+            <button class="btn-outline" onclick="openAddAppliance()">+ Add Custom Appliance</button>
+        </div>
+        <div id="applMsg" class="save-msg"></div>
+    </div>
+
+    <!-- ── APPLIANCE STATS REPORT ────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#7c3aed;"></span> Appliance Usage Report
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+            <span style="font-size:13px;color:var(--muted);">Period:</span>
+            <select id="statsDays" onchange="loadApplianceStats()"
+                    style="font-size:13px;padding:5px 10px;border:1px solid var(--border);
+                   border-radius:8px;background:var(--bg);">
+                <option value="7">Last 7 days</option>
+                <option value="30" selected>Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+        </div>
+
+        <!-- Top 3 appliance cards -->
+        <div id="applTopCards"></div>
+
+        <!-- Bar chart: units + cost -->
+        <div class="chart-legend" style="margin-bottom:8px;">
+            <span><span class="legend-sq" style="background:#7c3aed;"></span> Units consumed</span>
+            <span><span class="legend-sq" style="background:#d97706;"></span> Cost (₹)</span>
+        </div>
+        <div class="chart-wrap" style="height:260px;">
+            <canvas id="chartAppliances"></canvas>
+        </div>
+
+        <!-- Pie + table -->
+        <div class="appl-split">
+            <div>
+                <div class="split-title">Share of total usage</div>
+                <div style="position:relative;height:220px;">
+                    <canvas id="chartApplPie"></canvas>
+                </div>
+            </div>
+            <div>
+                <div class="split-title">Detailed breakdown</div>
+                <div id="applTable"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── ADD CUSTOM APPLIANCE MODAL ─────────────────────────────────────────── -->
+    <div id="addApplModal" class="modal-backdrop" style="display:none;">
+        <div class="modal-box">
+            <div style="font-size:16px;font-weight:700;margin-bottom:1rem;color:var(--text);">
+                Add Custom Appliance
+            </div>
+            <div class="entry-grid" style="grid-template-columns:1fr 1fr;">
+                <div>
+                    <label class="field-label">Name</label>
+                    <input type="text" id="newApplName" placeholder="e.g. Mixer"/>
+                </div>
+                <div>
+                    <label class="field-label">Watts</label>
+                    <input type="number" id="newApplWatts" placeholder="e.g. 750" min="0"/>
+                </div>
+                <div>
+                    <label class="field-label">Category</label>
+                    <select id="newApplCat">
+                        <option>Kitchen</option><option>Cooling</option><option>Heating</option>
+                        <option>Lighting</option><option>Laundry</option><option>Office</option>
+                        <option>Entertain</option><option>Utility</option><option>Other</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="field-label">Icon (emoji)</label>
+                    <input type="text" id="newApplIcon" placeholder="🔌" maxlength="4"/>
+                </div>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:1rem;">
+                <button class="btn-save" onclick="submitAddAppliance()">Add Appliance</button>
+                <button class="btn-outline" onclick="closeAddAppliance()">Cancel</button>
+            </div>
+            <div id="addApplMsg" class="save-msg"></div>
+        </div>
+    </div>
+
+    <!-- ── WEEKLY REPORT ──────────────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#16a34a;"></span> Weekly Report (Last 7 Days)
+        </div>
+        <div class="table-scroll">
+            <table class="report-table">
+                <thead>
+                <tr><th>Date</th><th>Day</th><th>Morning (AM)</th><th>Night (PM)</th><th>Total</th></tr>
+                </thead>
+                <tbody>
+                {% for r in weekly_report %}
+                <tr class="{{ 'today-row' if r.is_today else '' }}">
+                    <td>{{ r.date }}</td>
+                    <td>{{ r.day }}</td>
+                    <td>{{ r.am if r.am > 0 else '–' }}</td>
+                    <td>{{ r.pm if r.pm > 0 else '–' }}</td>
+                    <td><strong>{{ r.total if r.total > 0 else '–' }}</strong></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="chart-legend" style="margin-top:14px;">
+            <span><span class="legend-sq" style="background:#60a5fa;"></span> Morning (AM)</span>
+            <span><span class="legend-sq" style="background:#f59e0b;"></span> Night (PM)</span>
+        </div>
+        <div class="chart-wrap" style="height:200px;margin-top:8px;">
+            <canvas id="chartWeekly"></canvas>
+        </div>
+    </div>
+
+    <!-- ── MONTHLY REPORT ─────────────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#7c3aed;"></span> Monthly Report (This Month)
+        </div>
+        <div class="table-scroll" style="max-height:300px;overflow-y:auto;">
+            <table class="report-table">
+                <thead>
+                <tr><th>Date</th><th>Day</th><th>Morning (AM)</th><th>Night (PM)</th><th>Total</th></tr>
+                </thead>
+                <tbody>
+                {% for r in monthly_report %}
+                <tr class="{{ 'today-row' if r.is_today else '' }}">
+                    <td>{{ r.date }}</td>
+                    <td>{{ r.day }}</td>
+                    <td>{{ r.am if r.am > 0 else '–' }}</td>
+                    <td>{{ r.pm if r.pm > 0 else '–' }}</td>
+                    <td><strong>{{ r.total if r.total > 0 else '–' }}</strong></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="chart-legend" style="margin-top:14px;">
+            <span><span class="legend-sq" style="background:#7c3aed;"></span> Daily units</span>
+            <span><span class="legend-sq" style="background:#d97706;"></span> 3-day avg</span>
+        </div>
+        <div class="chart-wrap" style="height:220px;margin-top:8px;">
+            <canvas id="chartMonthly"></canvas>
+        </div>
+    </div>
+
+    <!-- ── ML FORECAST ────────────────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#d97706;"></span> ML Forecast (Next 2 Months)
+        </div>
+        <div class="tariff-note" style="margin-bottom:10px;">
+            Linear regression on your last 6 months of actual usage data.
+        </div>
+        <div class="chart-wrap" style="height:160px;">
+            <canvas id="chartForecast"></canvas>
+        </div>
+    </div>
+
+    <!-- ── BILL UPLOAD / CAMERA ───────────────────────────────────────────────── -->
+    <div class="section">
+        <div class="section-header">
+            <span class="dot" style="background:#0891b2;"></span> Upload / Scan E-Bill
+        </div>
+        <div class="upload-tabs">
+            <button class="tab-btn active" onclick="switchTab('upload')">Upload File</button>
+            <button class="tab-btn" onclick="switchTab('camera')">Camera Scan</button>
+        </div>
+
+        <div id="tab-upload" class="tab-panel">
+            <div class="upload-drop" id="dropZone"
+                 onclick="document.getElementById('billFile').click()"
+                 ondragover="event.preventDefault();this.classList.add('drag-over')"
+                 ondragleave="this.classList.remove('drag-over')"
+                 ondrop="handleDrop(event)">
+                <div class="upload-icon">📄</div>
+                <div style="font-size:14px;color:var(--muted);">Click or drag &amp; drop your e-bill</div>
+                <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+                    PNG, JPG, JPEG or PDF — max 10MB
+                </div>
+                <input type="file" id="billFile" accept=".png,.jpg,.jpeg,.pdf"
+                       style="display:none" onchange="previewFile(this)"/>
+            </div>
+            <div id="filePreview" style="display:none;margin-top:10px;">
+                <img id="previewImg"
+                     style="max-width:100%;max-height:200px;border-radius:8px;
+                  border:1px solid var(--border);display:none;"/>
+                <div id="previewName" style="font-size:13px;color:var(--muted);margin-top:4px;"></div>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;align-items:center;">
+                <input type="month" id="billMonth" style="font-size:13px;"/>
+                <input type="text" id="billNotes" placeholder="Notes (optional)"
+                       style="flex:1;min-width:140px;"/>
+                <button class="btn-save" onclick="uploadBill()">Upload Bill</button>
+            </div>
+            <div id="uploadMsg" class="save-msg"></div>
+        </div>
+
+        <div id="tab-camera" class="tab-panel" style="display:none;">
+            <div style="text-align:center;">
+                <video id="cameraFeed" autoplay playsinline
+                       style="width:100%;max-height:300px;border-radius:10px;
+                    background:#000;display:none;"></video>
+                <canvas id="snapCanvas" style="display:none;"></canvas>
+                <img id="snapPreview"
+                     style="display:none;max-width:100%;border-radius:10px;
+                  border:1px solid var(--border);margin-top:8px;"/>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;justify-content:center;">
+                <button class="btn-outline" id="startCamBtn" onclick="startCamera()">Start Camera</button>
+                <button class="btn-save"    id="snapBtn"      onclick="snapPhoto()"    style="display:none;">Snap Photo</button>
+                <button class="btn-outline" id="retakeBtn"    onclick="retakePhoto()"  style="display:none;">Retake</button>
+                <button class="btn-save"    id="uploadSnapBtn" onclick="uploadSnap()"  style="display:none;">Upload Snap</button>
+                <button class="btn-logout"  id="stopCamBtn"   onclick="stopCamera()"   style="display:none;">Stop Camera</button>
+            </div>
+            <div id="cameraMsg" class="save-msg"></div>
+        </div>
+
+        <div style="margin-top:1.4rem;">
+            <div style="font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px;">
+                Previously uploaded bills
+            </div>
+            <div id="uploadsList">
+                <em style="font-size:13px;color:var(--muted);">Loading...</em>
+            </div>
+        </div>
+    </div>
+
+</div><!-- /main -->
+
+<script>
+    const WEEKLY_LABELS  = JSON.parse('{{ weekly_labels  | safe }}');
+    const WEEKLY_DATA    = JSON.parse('{{ weekly_data    | safe }}');
+    const MONTHLY_LABELS = JSON.parse('{{ monthly_labels | safe }}');
+    const MONTHLY_DATA   = JSON.parse('{{ monthly_data   | safe }}');
+    const ML_LABELS      = JSON.parse('{{ ml_labels      | safe }}');
+    const ML_VALUES      = JSON.parse('{{ ml_values      | safe }}');
+    const WEEKLY_REPORT  = JSON.parse('{{ weekly_report  | tojson }}');
+    const APPLIANCES     = JSON.parse('{{ appliances     | tojson }}');
+</script>
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

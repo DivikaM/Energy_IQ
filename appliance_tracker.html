@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>EnergyIQ – Appliance Tracker</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+    <style>
+        .view-tabs{display:flex;gap:8px;margin-bottom:1rem;}
+        .view-tab{padding:6px 20px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);
+            color:var(--muted);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;}
+        .view-tab.active{background:var(--blue);color:#fff;border-color:var(--blue);}
+        .preset-scroll{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+        .preset-chip{padding:5px 12px;border-radius:20px;border:1.5px solid var(--border);background:var(--bg);
+            font-size:12px;cursor:pointer;white-space:nowrap;font-family:inherit;transition:all .15s;}
+        .preset-chip:hover{border-color:var(--blue);background:var(--blue-light);color:var(--blue);}
+        .add-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;}
+        .calc-preview{background:var(--green-light);border:1px solid #bbf7d0;border-radius:8px;
+            padding:10px 14px;font-size:13px;color:#15803d;margin-top:10px;display:none;}
+        .summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:1rem;}
+        .summary-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.9rem 1rem;}
+        .s-name{font-size:13px;font-weight:700;color:var(--text);margin-bottom:6px;
+            white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .s-units{font-size:20px;font-weight:700;color:var(--blue);}
+        .s-cost{font-size:13px;color:var(--green);font-weight:600;margin-top:2px;}
+        .s-bar{height:5px;background:var(--blue-light);border-radius:3px;margin-top:8px;}
+        .s-fill{height:5px;background:var(--blue);border-radius:3px;}
+        .log-table{width:100%;border-collapse:collapse;font-size:13px;}
+        .log-table th{text-align:left;padding:8px 10px;background:var(--bg);color:var(--muted);
+            font-size:11px;font-weight:600;text-transform:uppercase;border-bottom:1px solid var(--border);}
+        .log-table td{padding:8px 10px;border-bottom:1px solid var(--border);}
+        .log-table tr:last-child td{border-bottom:none;}
+        .del-btn{background:var(--red-light);color:var(--red);border:none;padding:3px 10px;
+            border-radius:6px;font-size:11px;cursor:pointer;font-family:inherit;}
+        .del-btn:hover{opacity:.8;}
+        .total-bar{background:var(--blue-light);border:1px solid #bfdbfe;border-radius:10px;
+            padding:.8rem 1.1rem;display:flex;justify-content:space-between;align-items:center;
+            flex-wrap:wrap;gap:10px;margin-bottom:1rem;}
+        .total-bar span{font-size:13px;font-weight:600;color:#1e40af;}
+        .total-bar strong{font-size:18px;}
+        .empty-state{text-align:center;padding:2.5rem 1rem;color:var(--muted);font-size:14px;}
+        .empty-state .e-icon{font-size:40px;margin-bottom:8px;}
+        .back-link{display:inline-flex;align-items:center;gap:6px;color:var(--blue);
+            font-size:13px;font-weight:600;text-decoration:none;margin-bottom:1rem;}
+        .daily-row{background:#f0fdf4;}
+        @media(max-width:520px){.add-grid{grid-template-columns:1fr 1fr;}.summary-grid{grid-template-columns:1fr 1fr;}}
+    </style>
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="nav-brand"><div class="bolt">⚡</div> EnergyIQ</div>
+    <div class="nav-right">
+        <span class="nav-time" id="clock">{{ time }}</span>
+        <span style="font-size:12px;color:var(--muted);background:var(--bg);padding:4px 10px;
+              border-radius:20px;border:1px solid var(--border);">{{ state }}</span>
+        <form action="/logout" method="post" style="margin:0">
+            <button class="btn-logout" type="submit">Logout</button>
+        </form>
+    </div>
+</nav>
+
+<div class="main">
+    <a href="/dashboard" class="back-link">← Back to Dashboard</a>
+
+    <h2 style="font-size:1.2rem;font-weight:700;margin-bottom:.3rem;">🔌 Appliance Tracker</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:1.2rem;">
+        Log daily appliance usage and see units + cost per appliance.
+        Rate used: <strong>₹{{ rate }}/unit</strong> ({{ state }}).
+    </p>
+
+    <!-- VIEW TABS -->
+    <div class="view-tabs">
+        <a href="/appliances?view=daily"   class="view-tab {% if view=='daily'   %}active{% endif %}">Today</a>
+        <a href="/appliances?view=weekly"  class="view-tab {% if view=='weekly'  %}active{% endif %}">Last 7 Days</a>
+        <a href="/appliances?view=monthly" class="view-tab {% if view=='monthly' %}active{% endif %}">This Month</a>
+    </div>
+
+    <!-- ADD APPLIANCE -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#2563eb;"></span> Add / Update Appliance</div>
+
+        <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;
+                    letter-spacing:.05em;margin-bottom:8px;">Quick presets — click to fill</div>
+        <div class="preset-scroll">
+            {% for p in presets %}
+            <button class="preset-chip" onclick="fillPreset('{{ p.name }}', {{ p.watts }})">
+                {{ p.icon }} {{ p.name }}
+            </button>
+            {% endfor %}
+        </div>
+
+        <div class="add-grid">
+            <div>
+                <label class="field-label">Date</label>
+                <input type="date" id="appDate" value="{{ today }}" max="{{ today }}"/>
+            </div>
+            <div>
+                <label class="field-label">Appliance Name</label>
+                <input type="text" id="appName" placeholder="e.g. AC, Fan..."/>
+            </div>
+            <div>
+                <label class="field-label">Power (Watts)</label>
+                <input type="number" id="appWatts" placeholder="e.g. 1000" min="1" step="1" oninput="calcPreview()"/>
+            </div>
+            <div>
+                <label class="field-label">Hours Used</label>
+                <input type="number" id="appHours" placeholder="e.g. 8" min="0.1" step="0.1" max="24" oninput="calcPreview()"/>
+            </div>
+            <div>
+                <label class="field-label">Quantity</label>
+                <input type="number" id="appQty" value="1" min="1" step="1" oninput="calcPreview()"/>
+            </div>
+        </div>
+
+        <div class="calc-preview" id="calcPreview"></div>
+
+        <div style="margin-top:12px;">
+            <button class="btn-save" onclick="addAppliance()">➕ Add to Log</button>
+        </div>
+        <div id="addMsg" class="save-msg"></div>
+    </div>
+
+    <!-- TOTAL BAR -->
+    {% if total_units > 0 %}
+    <div class="total-bar">
+        <span>{{ view|capitalize }} total</span>
+        <span>🔌 <strong>{{ total_units }}</strong> units consumed</span>
+        <span>💰 Estimated: <strong>₹{{ total_cost }}</strong></span>
+    </div>
+    {% endif %}
+
+    <!-- SUMMARY CARDS -->
+    {% if summary %}
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#16a34a;"></span> Breakdown by Appliance</div>
+        <div class="summary-grid">
+            {% set max_u = summary[0].units if summary else 1 %}
+            {% for s in summary %}
+            <div class="summary-card">
+                <div class="s-name" title="{{ s.name }}">{{ s.name }}</div>
+                <div class="s-units">{{ s.units }} <span style="font-size:12px;font-weight:400;color:var(--muted);">units</span></div>
+                <div class="s-cost">₹{{ s.cost }}</div>
+                <div class="s-bar"><div class="s-fill" style="width:{{ ((s.units/max_u)*100)|round|int }}%"></div></div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- CHARTS -->
+    {% if summary %}
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#7c3aed;"></span> Usage Charts</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+            <div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Units by Appliance</div>
+                <div class="chart-wrap" style="height:220px;"><canvas id="chartPie"></canvas></div>
+            </div>
+            <div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Cost (₹) by Appliance</div>
+                <div class="chart-wrap" style="height:220px;"><canvas id="chartBar"></canvas></div>
+            </div>
+        </div>
+        <div style="margin-top:16px;">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Daily trend — all appliances (last 7 days)</div>
+            <div class="chart-wrap" style="height:180px;"><canvas id="chartTrend"></canvas></div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- DETAILED LOG -->
+    <div class="section">
+        <div class="section-header"><span class="dot" style="background:#d97706;"></span> Detailed Log</div>
+        {% if rows %}
+        <div class="table-scroll">
+            <table class="log-table">
+                <thead>
+                <tr><th>Date</th><th>Appliance</th><th>Watts</th><th>Hours</th><th>Qty</th><th>Units</th><th>Cost (₹)</th><th></th></tr>
+                </thead>
+                <tbody id="logBody">
+                {% for r in rows %}
+                <tr id="row-{{ r.id }}">
+                    <td>{{ r.date.strftime('%d %b') }}</td>
+                    <td><strong>{{ r.name }}</strong></td>
+                    <td>{{ r.watts }} W</td>
+                    <td>{{ r.hours }} hr</td>
+                    <td>{{ r.quantity }}</td>
+                    <td>{{ '%.3f'|format(r.units_consumed) }}</td>
+                    <td>₹{{ '%.2f'|format(r.cost) }}</td>
+                    <td><button class="del-btn" onclick="deleteAppliance({{ r.id }})">Delete</button></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <div class="e-icon">🔌</div>
+            No appliances logged for this period.<br/>Use the form above to add one.
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+    const CHART_LABELS = JSON.parse('{{ chart_labels | safe }}');
+    const CHART_UNITS  = JSON.parse('{{ chart_units  | safe }}');
+    const CHART_COSTS  = JSON.parse('{{ chart_costs  | safe }}');
+    const TREND_LABELS = JSON.parse('{{ trend_labels | safe }}');
+    const TREND_DATA   = JSON.parse('{{ trend_data   | safe }}');
+    const RATE         = {{ rate }};
+
+    // Clock
+    setInterval(() => {
+        const el = document.getElementById('clock');
+        if (el) el.textContent = new Date().toLocaleString('en-IN', {
+            day:'2-digit', month:'2-digit', year:'numeric',
+            hour:'2-digit', minute:'2-digit', second:'2-digit'
+        });
+    }, 1000);
+
+    // Fill preset
+    function fillPreset(name, watts) {
+        document.getElementById('appName').value  = name;
+        document.getElementById('appWatts').value = watts;
+        document.getElementById('appHours').value = '';
+        document.getElementById('appHours').focus();
+        calcPreview();
+    }
+
+    // Live preview
+    function calcPreview() {
+        const watts = parseFloat(document.getElementById('appWatts').value) || 0;
+        const hours = parseFloat(document.getElementById('appHours').value) || 0;
+        const qty   = parseInt(document.getElementById('appQty').value)     || 1;
+        const prev  = document.getElementById('calcPreview');
+        if (watts > 0 && hours > 0) {
+            const units = ((watts * hours * qty) / 1000).toFixed(3);
+            const cost  = (parseFloat(units) * RATE).toFixed(2);
+            prev.style.display = '';
+            prev.innerHTML = `⚡ <strong>${units} units</strong> &nbsp;|&nbsp; 💰 Cost: <strong>₹${cost}</strong> &nbsp;|&nbsp; Rate: ₹${RATE}/unit`;
+        } else {
+            prev.style.display = 'none';
+        }
+    }
+
+    // Add appliance
+    function addAppliance() {
+        const name  = document.getElementById('appName').value.trim();
+        const watts = parseFloat(document.getElementById('appWatts').value);
+        const hours = parseFloat(document.getElementById('appHours').value);
+        const qty   = parseInt(document.getElementById('appQty').value) || 1;
+        const d     = document.getElementById('appDate').value;
+
+        if (!name)             { showMsg('addMsg', '⚠️ Enter appliance name.', true);  return; }
+        if (!watts || watts<=0){ showMsg('addMsg', '⚠️ Enter valid watts.',    true);  return; }
+        if (!hours || hours<=0){ showMsg('addMsg', '⚠️ Enter valid hours.',    true);  return; }
+        if (!d)                { showMsg('addMsg', '⚠️ Select a date.',        true);  return; }
+
+        showMsg('addMsg', 'Saving...', false);
+
+        fetch('/appliances/add', {
+            method:  'POST',
+            headers: {'Content-Type': 'application/json'},
+            body:    JSON.stringify({name, watts, hours, quantity: qty, date: d})
+        })
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(data => {
+                if (data.error) { showMsg('addMsg', '❌ ' + data.error, true); return; }
+                showMsg('addMsg', `✅ Saved! ${data.units_consumed} units · ₹${data.cost} (₹${data.rate}/unit, ${data.state})`, false);
+                // Clear form
+                document.getElementById('appName').value  = '';
+                document.getElementById('appWatts').value = '';
+                document.getElementById('appHours').value = '';
+                document.getElementById('appQty').value   = 1;
+                document.getElementById('calcPreview').style.display = 'none';
+                setTimeout(() => location.reload(), 1400);
+            })
+            .catch(err => showMsg('addMsg', '❌ Network error: ' + err.message + '. Make sure you are logged in.', true));
+    }
+
+    // Delete appliance
+    function deleteAppliance(id) {
+        if (!confirm('Delete this entry?')) return;
+        fetch('/appliances/delete/' + id, {method: 'POST'})
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(data => {
+                if (data.status === 'deleted') {
+                    const row = document.getElementById('row-' + id);
+                    if (row) row.remove();
+                }
+            })
+            .catch(() => alert('Delete failed. Please try again.'));
+    }
+
+    // Message helper
+    function showMsg(id, text, isError) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'save-msg' + (isError ? ' err' : '');
+    }
+
+    // Charts
+    const PALETTE = ['#2563eb','#16a34a','#d97706','#7c3aed','#dc2626',
+        '#0891b2','#db2777','#65a30d','#ea580c','#6366f1',
+        '#0d9488','#c026d3','#ca8a04','#4f46e5','#be185d'];
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (!CHART_LABELS.length) return;
+        const bg = CHART_LABELS.map((_, i) => PALETTE[i % PALETTE.length]);
+
+        new Chart(document.getElementById('chartPie'), {
+            type: 'doughnut',
+            data: { labels: CHART_LABELS, datasets: [{ data: CHART_UNITS, backgroundColor: bg, borderWidth: 2, borderColor: '#fff' }] },
+            options: { responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { font:{size:10}, color:'#64748b', padding:8 } } } }
+        });
+
+        new Chart(document.getElementById('chartBar'), {
+            type: 'bar',
+            data: { labels: CHART_LABELS, datasets: [{ label:'Cost (₹)', data: CHART_COSTS, backgroundColor: bg, borderRadius: 5 }] },
+            options: { responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { x: { ticks:{color:'#94a3b8',font:{size:10}}, grid:{color:'rgba(0,0,0,0.04)'} },
+                    y: { beginAtZero:true, ticks:{color:'#94a3b8',font:{size:10}}, grid:{color:'rgba(0,0,0,0.04)'} } } }
+        });
+
+        new Chart(document.getElementById('chartTrend'), {
+            type: 'line',
+            data: { labels: TREND_LABELS, datasets: [{ label:'Total units', data: TREND_DATA,
+                    borderColor:'#2563eb', backgroundColor:'rgba(37,99,235,0.08)',
+                    pointRadius:4, tension:0.3, fill:true }] },
+            options: { responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { x: { ticks:{color:'#94a3b8',font:{size:11}}, grid:{color:'rgba(0,0,0,0.04)'} },
+                    y: { beginAtZero:true, ticks:{color:'#94a3b8',font:{size:11}}, grid:{color:'rgba(0,0,0,0.04)'} } } }
+        });
+    });
+</script>
+</body>
+</html>

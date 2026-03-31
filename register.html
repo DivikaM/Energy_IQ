@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Register – EnergyIQ</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+</head>
+<body>
+<div class="auth-wrap">
+    <div class="auth-card">
+        <h1>⚡ EnergyIQ</h1>
+        <p>Create your account</p>
+        {% if error %}<div class="auth-error">{{ error }}</div>{% endif %}
+        <form method="post">
+            <div class="auth-field">
+                <label>Username</label>
+                <input type="text" name="username" required autocomplete="username" autofocus/>
+            </div>
+            <div class="auth-field">
+                <label>Password</label>
+                <input type="password" name="password" required autocomplete="new-password"/>
+            </div>
+            <div class="auth-field">
+                <label>Your State</label>
+                <select name="state">
+                    {% for s in states %}
+                    <option value="{{ s }}">{{ s }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button class="btn-auth" type="submit">Create Account</button>
+        </form>
+        <div class="auth-link">
+            Already have an account? <a href="/login">Sign in</a>
+        </div>
+    </div>
+</div>
+</body>
+</html>
